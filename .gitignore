@@ -47,3 +47,12 @@ AnalysisReport_*.pdf
 # AWS worker task definition — kept out of git (may hold account ARNs); managed
 # out-of-band per AWS_DEPLOYMENT.md.
 task-worker.json
+
+# Terraform (infra/). State is local; secret values never enter it (write-only
+# args), but it still holds ARNs and the ALB origin-verify header.
+infra/.terraform/
+infra/*.tfstate
+infra/*.tfstate.*
+infra/*.tfvars
+infra/secrets.env
+infra/.terraform.tfstate.lock.info

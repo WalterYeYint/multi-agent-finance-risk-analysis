@@ -1,0 +1,14 @@
+# Copy to terraform.tfvars (gitignored) and edit.
+
+sec_user_agent = "Your Name your-email@your-domain"
+
+# Serve on the custom domain. Needs an ISSUED ACM cert for it in us-east-1
+# (created once, kept across teardowns). Leave empty to use *.cloudfront.net.
+domain_name = "nimbusquant.tech"
+
+# Optional overrides
+# worker_use_spot     = true
+# backend_cpu         = 256
+# backend_memory      = 512
+# worker_environment  = { DAILY_COST_BUDGET_USD = "20", RUN_TOKEN_BUDGET = "400000" }
+# backend_environment = { REFRESH_MIN_AGE_HOURS = "1" }
