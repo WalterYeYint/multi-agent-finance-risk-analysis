@@ -108,8 +108,10 @@ def _clean_ticker(raw):
 #   • API-key auth is enforced ONLY when API_KEYS is set (comma-separated).
 #     With no keys configured (e.g. local dev) enqueues are allowed unauthenticated.
 #   • The per-identity enqueue rate limit always applies — keyed by API key when
-#     present, else client IP — as baseline cost/DoS protection. Set
-#     ENQUEUE_RATE_LIMIT_PER_HOUR=0 to disable.
+#     it is one of API_KEYS, else client IP — as baseline cost/DoS protection.
+#     Set ENQUEUE_RATE_LIMIT_PER_HOUR=0 to disable.
+#   • TRUSTED_PROXY_HOPS is how many of our own proxies sit in front of the app
+#     (default 2: CloudFront → ALB). It decides where the client IP is read from.
 
 _enqueue_hits = {}          # identity -> [monotonic timestamps within the window]
 _enqueue_lock = Lock()
@@ -127,15 +129,27 @@ def _request_api_key():
     return (request.headers.get('X-API-Key') or '').strip()
 
 
+def _client_ip():
+    """Client IP as recorded by our own proxies.
+
+    Each proxy appends the address it received the request from to
+    X-Forwarded-For, so with N trusted proxies the client is the Nth entry from
+    the right; anything further left came with the request and is not verified.
+    Fewer than N entries means the request didn't come through those proxies
+    (e.g. local dev), so use the connection's own address."""
+    hops = int(os.getenv('TRUSTED_PROXY_HOPS', '2'))
+    fwd = [p.strip() for p in request.headers.get('X-Forwarded-For', '').split(',')]
+    if 0 < hops <= len(fwd) and fwd[-hops]:
+        return fwd[-hops]
+    return request.remote_addr or 'unknown'
+
+
 def _enqueue_identity():
-    """Rate-limit bucket: the API key if provided, else the client IP (first
-    X-Forwarded-For hop behind the ALB/CloudFront, falling back to remote_addr)."""
+    """Rate-limit bucket: the API key if it is a configured one, else the client IP."""
     key = _request_api_key()
-    if key:
+    if key and key in _configured_api_keys():
         return f'key:{key}'
-    fwd = request.headers.get('X-Forwarded-For', '')
-    ip = fwd.split(',')[0].strip() if fwd else (request.remote_addr or 'unknown')
-    return f'ip:{ip}'
+    return f'ip:{_client_ip()}'
 
 
 def _enqueue_rate_limited():
@@ -149,6 +163,9 @@ def _enqueue_rate_limited():
     now = time.monotonic()
     ident = _enqueue_identity()
     with _enqueue_lock:
+        # Forget identities with nothing left in the window, so the dict stays small.
+        for stale in [i for i, ts in _enqueue_hits.items() if now - ts[-1] >= window]:
+            del _enqueue_hits[stale]
         hits = [t for t in _enqueue_hits.get(ident, []) if now - t < window]
         if len(hits) >= limit:
             _enqueue_hits[ident] = hits
